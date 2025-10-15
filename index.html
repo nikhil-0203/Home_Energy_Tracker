@@ -1,1 +1,451 @@
-<!DOCTYPEhtml>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Home Energy Tracker</title>
+
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <style>
+    :root{
+      --bg:#f6f8fb;
+      --card:#ffffff;
+      --accent:#0b5ed7;
+      --muted:#666;
+      --danger:#d9534f;
+      --success:#28a745;
+      --pad:14px;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    }
+    html,body{height:100%; margin:0; background:var(--bg); color:#111;}
+    .container{max-width:1000px; margin:24px auto; padding:16px;}
+    header{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;}
+    h1{font-size:20px;margin:0;}
+    .card{background:var(--card); border-radius:10px; padding:var(--pad); box-shadow:0 6px 18px rgba(16,24,40,0.06); margin-bottom:16px;}
+    .grid{display:grid; gap:12px;}
+    .grid.cols-2{grid-template-columns: 1fr 320px;}
+    label{display:block;font-size:13px;color:var(--muted); margin-bottom:6px;}
+    input[type="text"], input[type="number"], input[type="date"], select{
+      width:100%; padding:10px; border:1px solid #e6e9ee; border-radius:8px; box-sizing:border-box;
+    }
+    .btn{
+      display:inline-block; padding:10px 14px; border-radius:8px; background:var(--accent); color:#fff; text-decoration:none; cursor:pointer; border:none;
+    }
+    .btn.ghost{background:transparent;color:var(--accent); border:1px solid rgba(11,94,215,0.12);}
+    .btn.danger{background:var(--danger);}
+    .flex{display:flex;gap:8px;align-items:center;}
+    table{width:100%; border-collapse:collapse; font-size:14px;}
+    th, td{padding:8px 10px; border-bottom:1px solid #eee; text-align:left;}
+    th{font-size:13px;color:var(--muted); font-weight:600;}
+    .muted{color:var(--muted); font-size:13px;}
+    .summary{display:flex;gap:12px;flex-wrap:wrap;}
+    .summary .tile{flex:1; min-width:150px; padding:12px; border-radius:8px; background:linear-gradient(180deg, #fff, #fbfdff); box-shadow:0 4px 10px rgba(16,24,40,0.04);}
+    .small{font-size:12px;color:var(--muted)}
+    .actions{display:flex;gap:8px;flex-wrap:wrap;}
+    .center{text-align:center;}
+    @media (max-width:880px){
+      .grid.cols-2{grid-template-columns: 1fr;}
+      header{flex-direction:column; align-items:flex-start; gap:8px;}
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Home Energy Tracker — SE Practical</h1>
+      <div class="flex">
+        <button class="btn" id="exportCsvBtn">Export CSV</button>
+        <button class="btn ghost" id="resetBtn" title="Clear all saved readings">Reset</button>
+      </div>
+    </header>
+
+    <!-- Add reading form -->
+    <section class="card">
+      <form id="entryForm" onsubmit="return false;">
+        <div class="grid cols-2">
+          <div>
+            <label for="date">Date</label>
+            <input type="date" id="date" required>
+
+            <label for="device" style="margin-top:10px;">Device / Source</label>
+            <input type="text" id="device" placeholder="e.g., Fridge, AC, Solar, Meter Reading" required>
+
+            <label for="kwh" style="margin-top:10px;">Energy (kWh)</label>
+            <input type="number" id="kwh" min="0" step="0.01" placeholder="e.g., 2.50" required>
+          </div>
+
+          <div>
+            <label for="cost">Cost (₹)</label>
+            <input type="number" id="cost" min="0" step="0.01" placeholder="optional">
+
+            <label for="notes" style="margin-top:10px;">Notes</label>
+            <input type="text" id="notes" placeholder="optional">
+
+            <div style="margin-top:12px;" class="actions">
+              <button id="addBtn" class="btn">Add Reading</button>
+              <button id="updateBtn" class="btn ghost" style="display:none">Save Edit</button>
+              <button id="cancelEdit" class="btn ghost" style="display:none">Cancel</button>
+            </div>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <!-- Dashboard -->
+    <section class="grid cols-2">
+      <div class="card">
+        <h3 style="margin-top:0;">Readings</h3>
+        <div style="overflow:auto; max-height:360px;">
+          <table id="readingsTable" aria-live="polite">
+            <thead>
+              <tr><th>Date</th><th>Device</th><th>kWh</th><th>Cost (₹)</th><th class="center">Actions</th></tr>
+            </thead>
+            <tbody id="tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <aside>
+        <div class="card summary">
+          <div class="tile">
+            <div class="small">Total kWh</div>
+            <div id="totalKwh" style="font-size:20px;font-weight:700;">0</div>
+          </div>
+          <div class="tile">
+            <div class="small">Total Cost (₹)</div>
+            <div id="totalCost" style="font-size:20px;font-weight:700;">0</div>
+          </div>
+          <div class="tile">
+            <div class="small">Average kWh / Entry</div>
+            <div id="avgKwh" style="font-size:20px;font-weight:700;">0</div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:12px;">
+          <h3 style="margin-top:0;">Monthly Summary</h3>
+          <div id="monthlySummary" class="muted small">No data yet.</div>
+        </div>
+
+        <div class="card" style="margin-top:12px;">
+          <h3 style="margin-top:0;">Usage Chart</h3>
+          <canvas id="chartCanvas" width="300" height="220" aria-label="Usage chart"></canvas>
+        </div>
+      </aside>
+    </section>
+
+    <footer style="margin-top:12px;" class="muted small card">
+      <strong>Notes:</strong> Data is stored locally in your browser (localStorage). To keep data between devices, export the CSV and save it externally. This file is intended for a university practical — you can fork/commit to GitHub as index.html.
+    </footer>
+  </div>
+
+<script>
+/* Home Energy Tracker - single-file app
+   Features:
+   - Add/edit/delete readings (date, device, kWh, cost, notes)
+   - Persistence via localStorage
+   - Totals, averages, monthly aggregation
+   - Chart (Chart.js)
+   - Export CSV
+*/
+
+// Keys and initial state
+const STORAGE_KEY = 'home_energy_tracker_entries_v1';
+let entries = [];
+let editIndex = -1;
+
+// DOM refs
+const dateIn = document.getElementById('date');
+const deviceIn = document.getElementById('device');
+const kwhIn = document.getElementById('kwh');
+const costIn = document.getElementById('cost');
+const notesIn = document.getElementById('notes');
+const addBtn = document.getElementById('addBtn');
+const updateBtn = document.getElementById('updateBtn');
+const cancelEditBtn = document.getElementById('cancelEdit');
+const tbody = document.getElementById('tbody');
+const totalKwhEl = document.getElementById('totalKwh');
+const totalCostEl = document.getElementById('totalCost');
+const avgKwhEl = document.getElementById('avgKwh');
+const monthlySummaryEl = document.getElementById('monthlySummary');
+const exportCsvBtn = document.getElementById('exportCsvBtn');
+const resetBtn = document.getElementById('resetBtn');
+
+// Chart setup
+let chart = null;
+const ctx = document.getElementById('chartCanvas').getContext('2d');
+
+function loadEntries(){
+  try{
+    const raw = localStorage.getItem(STORAGE_KEY);
+    entries = raw ? JSON.parse(raw) : [];
+    // ensure date types are strings (ISO) and numbers
+    entries = entries.map(e => ({
+      date: e.date,
+      device: e.device,
+      kwh: Number(e.kwh),
+      cost: e.cost === '' || e.cost === null ? null : Number(e.cost),
+      notes: e.notes || ''
+    }));
+  }catch(e){
+    console.error('Failed to load entries', e);
+    entries = [];
+  }
+}
+
+function saveEntries(){
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+}
+
+// UI renderers
+function renderTable(){
+  tbody.innerHTML = '';
+  if(entries.length === 0){
+    tbody.innerHTML = '<tr><td colspan="5" class="muted">No readings yet — add one above.</td></tr>';
+    return;
+  }
+  entries.slice().sort((a,b)=> a.date.localeCompare(b.date)).forEach((e,i) => {
+    const tr = document.createElement('tr');
+
+    const dateTd = document.createElement('td');
+    dateTd.textContent = e.date;
+    tr.appendChild(dateTd);
+
+    const deviceTd = document.createElement('td');
+    deviceTd.textContent = e.device;
+    tr.appendChild(deviceTd);
+
+    const kwhTd = document.createElement('td');
+    kwhTd.textContent = Number(e.kwh).toFixed(2);
+    tr.appendChild(kwhTd);
+
+    const costTd = document.createElement('td');
+    costTd.textContent = e.cost === null || isNaN(e.cost) ? '-' : Number(e.cost).toFixed(2);
+    tr.appendChild(costTd);
+
+    const actionsTd = document.createElement('td');
+    actionsTd.className = 'center';
+    const editBtn = document.createElement('button');
+    editBtn.textContent = 'Edit';
+    editBtn.className = 'btn ghost';
+    editBtn.style.padding = '6px 8px';
+    editBtn.onclick = ()=> startEdit(i);
+    const delBtn = document.createElement('button');
+    delBtn.textContent = 'Delete';
+    delBtn.className = 'btn danger';
+    delBtn.style.padding = '6px 8px';
+    delBtn.onclick = ()=> deleteEntry(i);
+    actionsTd.appendChild(editBtn);
+    actionsTd.appendChild(delBtn);
+    tr.appendChild(actionsTd);
+
+    tbody.appendChild(tr);
+  });
+}
+
+function updateSummaryAndChart(){
+  // totals
+  const totalKwh = entries.reduce((s,e)=> s + (Number(e.kwh)||0), 0);
+  const totalCost = entries.reduce((s,e)=> s + (isNaN(Number(e.cost)) ? 0 : Number(e.cost)), 0);
+  const avgKwh = entries.length ? totalKwh / entries.length : 0;
+
+  totalKwhEl.textContent = totalKwh.toFixed(2);
+  totalCostEl.textContent = totalCost.toFixed(2);
+  avgKwhEl.textContent = avgKwh.toFixed(2);
+
+  // monthly aggregation
+  const byMonth = {};
+  entries.forEach(e=>{
+    // assume date like YYYY-MM-DD, extract YYYY-MM
+    const m = e.date ? e.date.slice(0,7) : 'unknown';
+    byMonth[m] = byMonth[m] || {kwh:0, cost:0};
+    byMonth[m].kwh += Number(e.kwh)||0;
+    byMonth[m].cost += isNaN(Number(e.cost)) ? 0 : Number(e.cost);
+  });
+
+  const months = Object.keys(byMonth).sort();
+  if(months.length === 0){
+    monthlySummaryEl.textContent = 'No data yet.';
+  }else{
+    monthlySummaryEl.innerHTML = months.map(m => {
+      const d = byMonth[m];
+      return `<div><strong>${m}</strong> — ${d.kwh.toFixed(2)} kWh, ₹ ${d.cost.toFixed(2)}</div>`;
+    }).join('');
+  }
+
+  // chart (kWh per date)
+  const perDate = {};
+  entries.forEach(e=>{
+    const d = e.date || 'unknown';
+    perDate[d] = (perDate[d] || 0) + (Number(e.kwh)||0);
+  });
+  const labels = Object.keys(perDate).sort();
+  const data = labels.map(l => perDate[l].toFixed(2));
+
+  if(chart){
+    chart.data.labels = labels;
+    chart.data.datasets[0].data = data;
+    chart.update();
+  } else {
+    chart = new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [{
+          label: 'kWh',
+          data,
+          // Chart.js default colors will be used (do not set explicit colors per instructions)
+          borderRadius: 6,
+        }]
+      },
+      options: {
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false }
+        },
+        scales: {
+          x: { title: { display: false } },
+          y: { beginAtZero: true }
+        }
+      }
+    });
+  }
+}
+
+// CRUD
+function addEntry(){
+  const date = dateIn.value;
+  const device = deviceIn.value.trim();
+  const kwh = parseFloat(kwhIn.value);
+  const cost = costIn.value === '' ? null : parseFloat(costIn.value);
+  const notes = notesIn.value.trim();
+
+  if(!date || !device || isNaN(kwh)){
+    alert('Please enter date, device and kWh (numeric).');
+    return;
+  }
+
+  entries.push({date, device, kwh, cost, notes});
+  saveEntries();
+  renderAll();
+  clearForm();
+}
+
+function startEdit(index){
+  // load entry into form
+  editIndex = index;
+  const e = entries[index];
+  dateIn.value = e.date;
+  deviceIn.value = e.device;
+  kwhIn.value = e.kwh;
+  costIn.value = e.cost === null ? '' : e.cost;
+  notesIn.value = e.notes;
+  addBtn.style.display = 'none';
+  updateBtn.style.display = 'inline-block';
+  cancelEditBtn.style.display = 'inline-block';
+}
+
+function saveEdit(){
+  if(editIndex < 0 || editIndex >= entries.length) return;
+  const date = dateIn.value;
+  const device = deviceIn.value.trim();
+  const kwh = parseFloat(kwhIn.value);
+  const cost = costIn.value === '' ? null : parseFloat(costIn.value);
+  const notes = notesIn.value.trim();
+  if(!date || !device || isNaN(kwh)){
+    alert('Please enter date, device and kWh (numeric).');
+    return;
+  }
+  entries[editIndex] = {date, device, kwh, cost, notes};
+  saveEntries();
+  editIndex = -1;
+  addBtn.style.display = 'inline-block';
+  updateBtn.style.display = 'none';
+  cancelEditBtn.style.display = 'none';
+  renderAll();
+  clearForm();
+}
+
+function cancelEdit(){
+  editIndex = -1;
+  addBtn.style.display = 'inline-block';
+  updateBtn.style.display = 'none';
+  cancelEditBtn.style.display = 'none';
+  clearForm();
+}
+
+function deleteEntry(index){
+  if(!confirm('Delete this entry?')) return;
+  entries.splice(index,1);
+  saveEntries();
+  renderAll();
+}
+
+function clearForm(){
+  dateIn.value = '';
+  deviceIn.value = '';
+  kwhIn.value = '';
+  costIn.value = '';
+  notesIn.value = '';
+}
+
+// Export CSV
+function exportCSV(){
+  if(entries.length === 0){
+    alert('No entries to export.');
+    return;
+  }
+  const header = ['date','device','kwh','cost','notes'];
+  const rows = entries.map(e => [
+    e.date,
+    `"${String(e.device).replace(/"/g,'""')}"`,
+    Number(e.kwh).toFixed(2),
+    e.cost === null || isNaN(e.cost) ? '' : Number(e.cost).toFixed(2),
+    `"${String(e.notes||'').replace(/"/g,'""')}"`
+  ].join(','));
+  const csv = [header.join(','), ...rows].join('\r\n');
+  const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'home_energy_entries.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+// Reset storage
+function resetAll(){
+  if(!confirm('This will clear all saved readings from this browser. Continue?')) return;
+  entries = [];
+  saveEntries();
+  renderAll();
+}
+
+// Render everything
+function renderAll(){
+  renderTable();
+  updateSummaryAndChart();
+}
+
+// Event listeners
+addBtn.addEventListener('click', addEntry);
+updateBtn.addEventListener('click', saveEdit);
+cancelEditBtn.addEventListener('click', cancelEdit);
+exportCsvBtn.addEventListener('click', exportCSV);
+resetBtn.addEventListener('click', resetAll);
+
+// initial load
+loadEntries();
+renderAll();
+
+// helpful small UX: set default date to today
+(function setDefaultDateToday(){
+  const today = new Date().toISOString().slice(0,10);
+  if(!dateIn.value) dateIn.value = today;
+})();
+</script>
+</body>
+</html>
